@@ -3850,7 +3850,7 @@ class System():
                 r = body.r6[0:3]
                 x = r[Xuvec.index(1)]
                 y = r[Yuvec.index(1)]
-                plt.plot(x, y, 'ko', markersize=5)
+                ax.plot(x, y, 'ko', markersize=5)
             
         for rod in self.rodList:
             if isinstance(rod, Line):
@@ -3867,7 +3867,7 @@ class System():
                         c='tab:blue'
                     else:
                         c=color
-                    plt.plot(x, y, 'o', color=c, markersize=5)
+                    ax.plot(x, y, 'o', color=c, markersize=5)
                 
                 
         if draw_anchors:
@@ -3881,17 +3881,18 @@ class System():
                         c='tab:blue'
                     else:
                         c=color
-                    plt.plot(x, y, 'v', color=c, markersize=5)
+                    ax.plot(x, y, 'v', color=c, markersize=5)
+                    
 
         
         for point in self.pointList:
             markersize = np.max([point.m, point.v*self.rho])**0.4094 * 0.065
             if point.v*self.rho > point.m:   # if it has positive buoyancy
                 #ax.plot([point.r[0]],[point.r[1]],[point.r[2]], markerfacecolor='b', markeredgecolor='k', marker='o', markersize=5)
-                ax.plot(point.r[0],point.r[2], color='y', marker='o', markersize=markersize)
+                ax.plot(point.r[Xuvec.index(1)],point.r[Yuvec.index(1)], color='y', marker='o', markersize=markersize)
             elif point.m > 0:   # if it is a weight
                 #ax.plot([point.r[0]],[point.r[1]],[point.r[2]], markerfacecolor='r', markeredgecolor='k', marker='o', markersize=5)
-                ax.plot(point.r[0],point.r[2], color='k', marker='o', markersize=markersize)
+                ax.plot(point.r[Xuvec.index(1)],point.r[Yuvec.index(1)], color='k', marker='o', markersize=markersize)
 
         j = 0
         for line in self.lineList:
