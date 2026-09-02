@@ -1349,15 +1349,29 @@ def lines2ss(ms):
         multi-segmented mooring lines with subsystems.
 
     '''
-    i = 0 
+    i = 0
     while True:
+        # Points where a multi-segmented mooring line must terminate: anchors
+        # (attached to the ground body), fairleads (attached to any floating body)
+        # and coupled points. The chain-detection flood fill below is not allowed
+        # to cross these, so that several separate mooring lines sharing a fairlead
+        # (or a fairlead with more than two lines attached) are kept as distinct
+        # subsystems. Recomputed every pass because lines2subsystem renumbers the
+        # points as it removes the connectors of a converted chain.
+        terminal_points = set(ms.groundBody.attachedP)
+        for body in ms.bodyList:
+            terminal_points.update(body.attachedP)
+        for point in ms.pointList:
+            if point.type != 0:  # fixed (anchor) or coupled (fairlead) points end a chain
+                terminal_points.add(point.number)
+
         subsys_line_id = []
         subsys_point_id = []
         line_ID_of_interest = []
         point_ID_of_interest = []
         pointi = ms.pointList[i]
-        if len(pointi.attached) > 2 and pointi.number not in ms.groundBody.attachedP:
-            raise ValueError("f point number {pointi.number} branches out.")
+        if len(pointi.attached) > 2 and pointi.number not in terminal_points:
+            raise ValueError(f"point number {pointi.number} branches out.")
         # 1) define the connected lines if any
         subsys_line_id.append(pointi.attached[0])
 
@@ -1367,11 +1381,13 @@ def lines2ss(ms):
             for line_id in subsys_line_id:
                 for pointj in ms.pointList:
                     if line_id in pointj.attached:
-                        if pointj.number not in ms.groundBody.attachedP:  # Do not consider anchors
+                        if pointj.number in terminal_points:
+                            # anchor / fairlead / coupled point: record it as an end
+                            # point but do not branch through its other lines
+                            line_ID_of_interest.append([line_id])
+                        else:
                             line_ID_of_interest.append(pointj.attached)
                         point_ID_of_interest.append(pointj.number)
-                            # if len(pointj.attached) > 2:  # this is the case where we end the subsystem chain if the subsystem line is branching
-                                # continue
             old_subsys_line = subsys_line_id
             old_subsys_point = subsys_point_id
                 # 3) get the unique values
@@ -1386,6 +1402,14 @@ def lines2ss(ms):
             if i >= len(ms.pointList):
                 break
             continue
+
+        # 4b) a multi-segmented line must be a simple chain: every interior point
+        # connects exactly two segments. A non-terminal point with more than two
+        # attached lines is a real branch (e.g. a mid-water bridle) that cannot be
+        # represented by a single subsystem.
+        for pnum in subsys_point_id:
+            if pnum not in terminal_points and len(ms.pointList[pnum - 1].attached) > 2:
+                raise ValueError(f"point number {pnum} branches out.")
         # 5) define the case for this subsys: (case=0: anchored, case=1: suspended)
         ends_z = []
         for pointk in subsys_point_id:
@@ -1393,7 +1417,8 @@ def lines2ss(ms):
 
         dist_to_seabed = np.abs(np.min(ends_z)) - ms.depth  # distance from the lowest point to the seabed
         # if the abs(distance) is below 20%, and it is of fixed type, we consider it anchored (seabed can be variant and anchor might not be at exact ms.seabed)
-        if np.abs(dist_to_seabed) < 0.2 * ms.depth and ms.pointList[np.argmin(ends_z)].type == 1:  
+        lowest_point = ms.pointList[subsys_point_id[np.argmin(ends_z)] - 1]
+        if np.abs(dist_to_seabed) < 0.2 * ms.depth and lowest_point.type == 1:
             case = 0
         else:
             case = 1  # suspended
@@ -1431,7 +1456,12 @@ def lines2ss(ms):
         ms = lines2subsystem(lines, points, ms, span=None, case=case)
         ms.initialize()
         ms.solveEquilibrium()
-        i += 1      
+        # lines2subsystem removes the connector points of the converted chain, which
+        # shifts pointList indices. Restart the scan so that any remaining
+        # multi-segmented lines (e.g. other lines sharing the same fairlead) are
+        # still detected. Already-converted chains are now single subsystem lines
+        # bounded by terminal points, so they are skipped by step 4.
+        i = 0
         if i >= len(ms.pointList):
             break
 
@@ -1625,12 +1655,14 @@ def deleteLine(ms,ln,delpts=0):
         while j < len(ms.pointList[i].attached):
             Bbool = ms.pointList[i].attachedEndB[j]
             reset = 0 # turn off boolean to reset i
+            linePopped = 0 # turn off boolean to re-examine the entry shifted into index j
             if ms.pointList[i].attached[j] > ln+1 :
                 ms.pointList[i].attached[j] = ms.pointList[i].attached[j] - 1 # new index will be one less
             # delete points if wanted
             elif ms.pointList[i].attached[j] == ln+1:
                 # remove line number from attached list
                 ms.pointList[i].attached.pop(j)
+                linePopped = 1
                 if delpts == 0:
                     # keep the point but delete the line from the attachedEndB list
                     ms.pointList[i].attachedEndB.pop(j)
@@ -1694,9 +1726,12 @@ def deleteLine(ms,ln,delpts=0):
                         # trigger boolean to reset i and j back one (since now point x+1 will be point x)
                         reset = 1
                         
-            j += 1
-            if reset:
-                j -= 1
+            # only advance to the next attached entry if nothing was popped at
+            # index j; if an entry was removed (line detached, or the whole point
+            # deleted) the next entry has shifted into index j and must be
+            # re-examined so its line number still gets renumbered
+            if not (linePopped or reset):
+                j += 1
             # need to get out of inner loop if the last point in the list was deleted (for statement for inner loop would throw an error otherwise)
             if i >= len(ms.pointList):
                 break
